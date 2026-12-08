@@ -35,7 +35,7 @@ interface ModelCardProps {
 export const ModelCard: React.FC<ModelCardProps> = ({ model, index, total, onFocusCard }) => {
   const stats: Array<[string, string]> = [
     ['Power', model.specs.power],
-    ['0–60 mph', model.specs.acceleration],
+    ['0–100 km/h', model.specs.acceleration],
     ['Top speed', model.specs.topSpeed],
     ['Chassis', model.chassisCode],
   ];

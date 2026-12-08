@@ -29,8 +29,8 @@ const SPEED_MAX = extreme('topSpeed', 'max');
 
 const TELEMETRY = [
   { label: 'Peak power', models: POWER_MAX.models, value: POWER_MAX.value, decimals: 0, unit: 'HP' },
-  { label: '0–60 mph', models: ACCEL_BEST.models, value: ACCEL_BEST.value, decimals: 1, unit: 'SEC' },
-  { label: 'Top speed', models: SPEED_MAX.models, value: SPEED_MAX.value, decimals: 0, unit: 'MPH' },
+  { label: '0–100 km/h', models: ACCEL_BEST.models, value: ACCEL_BEST.value, decimals: 1, unit: 'SEC' },
+  { label: 'Top speed', models: SPEED_MAX.models, value: SPEED_MAX.value, decimals: 0, unit: 'KM/H' },
 ] as const;
 
 const fmt = (v: number, decimals: number) => v.toFixed(decimals);

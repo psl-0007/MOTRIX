@@ -26,8 +26,8 @@ function useLineupStats(): Stat[] {
     return [
       { key: 'models', label: 'Models', value: BMW_MODELS.length, decimals: 0, unit: '', note: BMW_MODELS.map((m) => m.shortName).join(' · ') },
       { key: 'power', label: 'Peak power', value: num(power.specs.power), decimals: 0, unit: 'HP', note: `${power.shortName}, lineup high` },
-      { key: 'accel', label: 'Quickest 0–60', value: num(accel.specs.acceleration), decimals: 1, unit: 'SEC', note: `${accel.shortName}, lineup best` },
-      { key: 'speed', label: 'Top speed', value: num(speed.specs.topSpeed), decimals: 0, unit: 'MPH', note: `${speed.shortName}, lineup high` },
+      { key: 'accel', label: 'Quickest 0–100', value: num(accel.specs.acceleration), decimals: 1, unit: 'SEC', note: `${accel.shortName}, lineup best` },
+      { key: 'speed', label: 'Top speed', value: num(speed.specs.topSpeed), decimals: 0, unit: 'KM/H', note: `${speed.shortName}, lineup high` },
     ];
   }, []);
 }

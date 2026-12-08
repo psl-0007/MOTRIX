@@ -12,6 +12,8 @@ import '../styles/model.css';
 const LINEUP_LINK = { pathname: '/', hash: '#lineup' } as const;
 
 interface ParsedStat {
+  /** false when the string does not start with a number (e.g. 'N/A'): shown as-is, never counted. */
+  numeric: boolean;
   value: number;
   decimals: number;
   unit: string;
@@ -20,13 +22,15 @@ interface ParsedStat {
 
 /** '3.4 SEC' -> { value: 3.4, decimals: 1, unit: 'SEC', text: '3.4' } */
 const parseStat = (raw: string): ParsedStat => {
-  const m = raw.match(/^([\d.,]+)\s*(.*)$/);
-  const text = m ? m[1] : raw;
+  const m = raw.trim().match(/^(\d[\d,]*(?:\.\d+)?)\s*(.*)$/);
+  if (!m) return { numeric: false, value: 0, decimals: 0, unit: '', text: raw };
+  const text = m[1];
   const clean = text.replace(/,/g, '');
   return {
-    value: parseFloat(clean) || 0,
+    numeric: true,
+    value: parseFloat(clean),
     decimals: (clean.split('.')[1] || '').length,
-    unit: m ? m[2] : '',
+    unit: m[2],
     text,
   };
 };
@@ -130,7 +134,7 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
 
   useDocumentMeta(
     `${model.name} (${model.chassisCode}) — ${model.tagline.split('.')[0]} | BMW M`,
-    `${model.name}: ${model.tagline} ${model.specs.power}, ${model.specs.acceleration} 0–60 mph (manufacturer figures).`
+    `${model.name}: ${model.tagline} ${model.specs.power}, ${model.specs.acceleration} 0–100 km/h (manufacturer figures).`
   );
 
   const power = parseStat(model.specs.power);
@@ -140,7 +144,7 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
 
   const stats = [
     { key: 'power', label: model.id === 'm5' ? 'System output' : 'Power', raw: model.specs.power, p: power },
-    { key: 'accel', label: '0–60 mph', raw: model.specs.acceleration, p: accel },
+    { key: 'accel', label: '0–100 km/h', raw: model.specs.acceleration, p: accel },
     { key: 'torque', label: 'Torque', raw: model.specs.torque, p: torque },
     { key: 'top', label: 'Top speed (limited)', raw: model.specs.topSpeed, p: top },
   ];
@@ -257,36 +261,62 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
         });
 
         /* ---- Stage 3: bento stats count up, ruled table fades in ---- */
+        //
+        // The count-up is started by an IntersectionObserver, not by a `once` ScrollTrigger. A `once`
+        // trigger fires as soon as the scroll position is *past* its start, so whenever the page was
+        // entered or moved below the stats (Back/Forward restoring a deep scroll position, End key,
+        // a fast scrollbar drag) the numbers counted off-screen and were already final when the
+        // visitor reached them. The observer only reports a tile that is really on screen, so each
+        // tile reveals and counts exactly once, the first time it is seen, from either direction.
         const tiles = $$('.mp-stat');
-        gsap.set(tiles, { autoAlpha: 0, y: 40 });
-        ScrollTrigger.batch(tiles, {
-          start: 'top 90%',
-          once: true,
-          onEnter: batchIn((batch) => {
-            gsap.to(batch, { autoAlpha: 1, y: 0, duration: 0.9, ease: 'power3.out', stagger: 0.1 });
-          }),
-        });
-        tiles.forEach((tile) => {
-          const num = tile.querySelector<HTMLElement>('.mp-num');
-          if (!num) return;
-          const value = parseFloat(num.dataset.value || '0');
-          const decimals = parseInt(num.dataset.decimals || '0', 10);
-          const proxy = { v: 0 };
-          num.textContent = formatStat(0, decimals);
-          gsap.to(proxy, {
-            v: value,
-            duration: 1.8,
-            ease: 'power3.out',
-            snap: { v: decimals ? Math.pow(10, -decimals) : 1 },
-            onUpdate: () => {
-              num.textContent = formatStat(proxy.v, decimals);
-            },
-            onComplete: () => {
-              num.textContent = formatStat(value, decimals);
-            },
-            scrollTrigger: { trigger: tile, start: 'top 90%', once: true },
+        const counters = new Map<HTMLElement, { num: HTMLElement; final: string; value: number; decimals: number }>();
+        let io: IntersectionObserver | undefined;
+
+        if (typeof IntersectionObserver === 'function') {
+          gsap.set(tiles, { autoAlpha: 0, y: 40 });
+          tiles.forEach((tile) => {
+            const num = tile.querySelector<HTMLElement>('.mp-num');
+            const value = num?.dataset.value === undefined ? NaN : Number(num.dataset.value);
+            // non-numeric stats (no data-value) are never touched: they just fade in with the tile
+            if (!num || !Number.isFinite(value)) return;
+            const decimals = parseInt(num.dataset.decimals || '0', 10) || 0;
+            counters.set(tile, { num, final: num.textContent ?? '', value, decimals });
+            num.textContent = formatStat(0, decimals);
           });
-        });
+
+          const play = run((tile: HTMLElement, delay: number) => {
+            gsap.to(tile, { autoAlpha: 1, y: 0, duration: 0.9, ease: 'power3.out', delay });
+            const c = counters.get(tile);
+            if (!c) return;
+            const proxy = { v: 0 };
+            gsap.to(proxy, {
+              v: c.value,
+              duration: 1.8,
+              ease: 'power3.out',
+              delay,
+              onUpdate: () => {
+                c.num.textContent = formatStat(proxy.v, c.decimals);
+              },
+              onComplete: () => {
+                c.num.textContent = c.final; // exactly the authored string
+              },
+            });
+          }) as unknown as (tile: HTMLElement, delay: number) => void;
+
+          io = new IntersectionObserver(
+            (entries) => {
+              let i = 0;
+              entries.forEach((entry) => {
+                if (!entry.isIntersecting) return;
+                io?.unobserve(entry.target);
+                play(entry.target as HTMLElement, i++ * 0.1);
+              });
+            },
+            { rootMargin: '0px 0px -10% 0px' }
+          );
+          tiles.forEach((tile) => io!.observe(tile));
+        }
+
         const rows = $$('.mp-row');
         gsap.set(rows, { autoAlpha: 0, y: 20 });
         ScrollTrigger.batch(rows, {
@@ -303,7 +333,6 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
           const img = item.querySelector<HTMLElement>('.mp-frame img');
           const par = item.querySelector<HTMLElement>('.mp-parallax');
           const ticks = item.querySelector<HTMLElement>('.mp-ticks');
-          const caption = item.querySelector<HTMLElement>('figcaption');
           const textBits = Array.from(item.querySelectorAll<HTMLElement>('.mp-detail-kicker, .mp-detail-title, .mp-detail-text p'));
           const ghost = item.querySelector<HTMLElement>('.mp-ghost');
 
@@ -332,14 +361,6 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
               duration: 0.6,
               delay: 0.6,
               ease: 'power2.out',
-              scrollTrigger: { trigger: item, start: 'top 78%', once: true },
-            });
-          }
-          if (caption) {
-            gsap.from(caption, {
-              autoAlpha: 0,
-              duration: 0.6,
-              delay: 0.8,
               scrollTrigger: { trigger: item, start: 'top 78%', once: true },
             });
           }
@@ -418,6 +439,17 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
           stagger: 0.1,
           scrollTrigger: { trigger: '.mp-pn', start: 'top 95%', once: true },
         });
+
+        // Runs when this media-query branch is torn down (unmount, StrictMode's extra pass, a breakpoint
+        // change, or the visitor switching to reduced motion). gsap reverts the tweens but knows nothing
+        // about the text we wrote, so put every number back to its final value: a counter must never be
+        // left at 0 or frozen part-way.
+        return () => {
+          io?.disconnect();
+          counters.forEach((c) => {
+            c.num.textContent = c.final;
+          });
+        };
       });
 
       // positions shift once the web fonts and the hero photo have settled
@@ -474,7 +506,6 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
         </div>
 
         <div className="mp-hero-foot">
-          <p className="mp-hero-caption">{model.heroCaption}</p>
           <span className="mp-cue" aria-hidden="true">
             <i />
             Scroll <ChevronDown size={14} />
@@ -494,7 +525,6 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
             <p>{model.narrative}</p>
             <figure className="mp-quote">
               <p>{model.quote}</p>
-              <figcaption>Editorial line</figcaption>
             </figure>
           </div>
         </div>
@@ -518,10 +548,14 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
                   {s.label}: {s.raw}
                 </span>
                 <div className="mp-stat-value" aria-hidden="true">
-                  <span className="mp-num" data-value={s.p.value} data-decimals={s.p.decimals}>
+                  <span
+                    className="mp-num"
+                    data-value={s.p.numeric ? s.p.value : undefined}
+                    data-decimals={s.p.numeric ? s.p.decimals : undefined}
+                  >
                     {s.p.text}
                   </span>
-                  <span className="mp-unit">{s.p.unit}</span>
+                  {s.p.unit && <span className="mp-unit">{s.p.unit}</span>}
                 </div>
                 <div className="mp-stat-label" aria-hidden="true">
                   {s.label}
@@ -564,7 +598,6 @@ const ModelExperience: React.FC<{ model: BMWModel }> = ({ model }) => {
                       </div>
                     </div>
                   </div>
-                  <figcaption>{detail.caption}</figcaption>
                 </figure>
                 <div className="mp-detail-text">
                   <span className="mp-ghost" aria-hidden="true">
